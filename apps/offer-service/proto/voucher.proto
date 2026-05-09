@@ -1,0 +1,60 @@
+syntax = "proto3";
+package sagamart.voucher;
+
+import "common.proto";
+
+service VoucherService {
+  rpc IssueVoucher   (IssueVoucherRequest)   returns (Voucher);
+  rpc RedeemVoucher  (RedeemVoucherRequest) returns (RedeemVoucherResponse);
+  rpc GetVoucher     (GetVoucherRequest)     returns (Voucher);
+  rpc ListVouchers   (ListVouchersRequest)   returns (ListVouchersResponse);
+}
+
+enum VoucherStatus {
+  VOUCHER_STATUS_UNSPECIFIED = 0;
+  VOUCHER_STATUS_ISSUED      = 1;
+  VOUCHER_STATUS_REDEEMED    = 2;
+  VOUCHER_STATUS_EXPIRED     = 3;
+}
+
+message Voucher {
+  string id = 1;
+  string retailer_id = 2;
+  string client_id = 3;
+  string code = 4;
+  sagamart.common.Money value = 5;
+  int64  expires_at_unix = 6;
+  VoucherStatus status = 7;
+}
+
+message IssueVoucherRequest {
+  string retailer_id = 1;
+  string client_id = 2;
+  sagamart.common.Money value = 3;
+  int64  expires_at_unix = 4;
+  string voucher_id = 5;
+  string code = 6;
+}
+
+message RedeemVoucherRequest {
+  string code = 1;
+  string client_id = 2;
+  string idempotency_key = 3;
+}
+
+message RedeemVoucherResponse {
+  bool   success = 1;
+  string failure_reason = 2;
+}
+
+message GetVoucherRequest { string id = 1; }
+
+message ListVouchersRequest {
+  string client_id = 1;
+  sagamart.common.Page page = 2;
+}
+
+message ListVouchersResponse {
+  repeated Voucher items = 1;
+  sagamart.common.PageMeta meta = 2;
+}

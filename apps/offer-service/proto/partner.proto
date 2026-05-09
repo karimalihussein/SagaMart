@@ -1,0 +1,44 @@
+syntax = "proto3";
+package sagamart.partner;
+
+import "common.proto";
+
+service PartnerService {
+  rpc CreatePartner    (CreatePartnerRequest)    returns (BusinessPartner);
+  rpc GetPartner       (GetPartnerRequest)       returns (BusinessPartner);
+  rpc IssueApiKey      (IssueApiKeyRequest)      returns (ApiKey);
+  rpc RegisterWebhook  (RegisterWebhookRequest)  returns (Webhook);
+}
+
+message BusinessPartner {
+  string id = 1;
+  string name = 2;
+  repeated string retailer_ids = 3;   // e.g. Amazon -> [McDonalds, BurgerKing, PizzaHut]
+}
+
+message ApiKey {
+  string id = 1;
+  string partner_id = 2;
+  string key_hash = 3;          // never return the raw key after first issue
+  int64  rate_limit_per_minute = 4;
+}
+
+message Webhook {
+  string id = 1;
+  string partner_id = 2;
+  string url = 3;
+  repeated string event_types = 4;    // e.g. ["OfferRedeemed","VoucherIssued"]
+  string secret = 5;                  // HMAC signing secret
+}
+
+message CreatePartnerRequest { string name = 1; }
+message GetPartnerRequest    { string id = 1; }
+message IssueApiKeyRequest   {
+  string partner_id = 1;
+  int64 rate_limit_per_minute = 2;
+}
+message RegisterWebhookRequest {
+  string partner_id = 1;
+  string url = 2;
+  repeated string event_types = 3;
+}
