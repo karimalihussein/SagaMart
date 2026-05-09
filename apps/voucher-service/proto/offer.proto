@@ -1,0 +1,125 @@
+syntax = "proto3";
+package sagamart.offer;
+
+import "common.proto";
+
+service OfferService {
+  rpc CreateOffer      (CreateOfferRequest)      returns (Offer);
+  rpc UpdateOffer      (UpdateOfferRequest)      returns (Offer);
+  rpc ArchiveOffer     (ArchiveOfferRequest)     returns (sagamart.common.Empty);
+  rpc UploadOfferCodes (UploadOfferCodesRequest) returns (Offer);
+  rpc GetOfferCodes    (GetOfferCodesRequest)    returns (GetOfferCodesResponse);
+  rpc GetOffer         (GetOfferRequest)         returns (Offer);
+  rpc ListOffers       (ListOffersRequest)       returns (ListOffersResponse);
+  rpc RedeemOffer      (RedeemOfferRequest)      returns (RedeemOfferResponse);
+}
+
+enum OfferStatus {
+  OFFER_STATUS_UNSPECIFIED = 0;
+  OFFER_STATUS_DRAFT       = 1;
+  OFFER_STATUS_ACTIVE      = 2;
+  OFFER_STATUS_EXPIRED     = 3;
+  OFFER_STATUS_DEPLETED    = 4;
+}
+
+message Offer {
+  string id = 1;
+  string retailer_id = 2;
+  string title = 3;
+  string description = 4;
+  sagamart.common.Money price = 5;
+  sagamart.common.Money discount = 6;
+  int32  total_codes = 7;
+  int32  remaining_codes = 8;
+  int64  expires_at_unix = 9;
+  OfferStatus status = 10;
+}
+
+message CreateOfferRequest {
+  string retailer_id = 1;
+  string title = 2;
+  string description = 3;
+  sagamart.common.Money price = 4;
+  sagamart.common.Money discount = 5;
+  int32  total_codes = 6;
+  int64  expires_at_unix = 7;
+  // Optional deterministic identifiers for seeds / demos (length must match total_codes when set).
+  string offer_id = 8;
+  repeated string seed_codes = 9;
+  string correlation_id = 10;
+
+  OfferSearchHints search_hints = 11;
+}
+
+/** Optional denormalised chips for Elasticsearch projections (education: bounded-context tradeoff documented in mapper). */
+message OfferSearchHints {
+  string retailer_name = 1;
+  repeated string category_names = 2;
+  repeated string tag_names = 3;
+}
+
+message UpdateOfferRequest {
+  string offer_id = 1;
+  string title = 2;
+  string description = 3;
+  string correlation_id = 4;
+}
+
+message ArchiveOfferRequest {
+  string offer_id = 1;
+  string reason = 2;
+  string correlation_id = 3;
+}
+
+message UploadOfferCodesRequest {
+  string offer_id = 1;
+  repeated string codes = 2;
+  string correlation_id = 3;
+}
+
+message GetOfferCodesRequest { string offer_id = 1; }
+
+message OfferCodeRow {
+  string code = 1;
+  string status = 2;
+}
+
+message GetOfferCodesResponse {
+  repeated OfferCodeRow codes = 1;
+}
+
+message GetOfferRequest { string id = 1; }
+
+message ListOffersRequest {
+  string retailer_id = 1;
+  sagamart.common.Page page = 2;
+}
+message ListOffersResponse {
+  repeated Offer items = 1;
+  sagamart.common.PageMeta meta = 2;
+}
+
+message RedeemOfferRequest {
+  string offer_id = 1;
+  string client_id = 2;
+  string idempotency_key = 3;
+  string correlation_id = 4;
+  // JWT subject propagated for audit payloads / activity enrichment (NOT for auth inside offer-service).
+  string actor_user_id = 5;
+}
+
+enum RedemptionStatus {
+  REDEMPTION_STATUS_UNSPECIFIED = 0;
+  REDEMPTION_STATUS_SUCCESS     = 1;
+  REDEMPTION_STATUS_FAILED      = 2;
+  REDEMPTION_STATUS_PENDING     = 3;
+}
+
+message RedeemOfferResponse {
+  string redemption_id = 1;
+  string offer_code = 2;
+  RedemptionStatus status = 3;
+  string failure_reason = 4;
+  /** Client ledger row created by client-service.RecordTransaction — external source of monetary truth surface. */
+  string transaction_id = 5;
+}

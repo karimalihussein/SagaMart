@@ -1,0 +1,70 @@
+syntax = "proto3";
+package sagamart.client;
+
+import "common.proto";
+
+service ClientService {
+  rpc CreateClient         (CreateClientRequest)          returns (Client);
+  rpc GetClient            (GetClientRequest)             returns (Client);
+  rpc GetClientByUserId    (GetClientByUserIdRequest)     returns (Client);
+  rpc ListClients          (ListClientsRequest)           returns (ListClientsResponse);
+  rpc RecordTransaction    (RecordTransactionRequest)     returns (ClientTransaction);
+  rpc ListTransactions     (ListTransactionsRequest)      returns (ListTransactionsResponse);
+}
+
+message Client {
+  string id = 1;
+  string user_id = 2;
+  string display_name = 3;
+}
+
+enum TransactionType {
+  TRANSACTION_TYPE_UNSPECIFIED = 0;
+  TRANSACTION_TYPE_OFFER_REDEMPTION   = 1;
+  TRANSACTION_TYPE_VOUCHER_REDEMPTION = 2;
+}
+
+message ClientTransaction {
+  string id = 1;
+  string client_id = 2;
+  TransactionType type = 3;
+  string reference_id = 4;
+  sagamart.common.Money amount = 5;
+  int64  created_at_unix = 6;
+  string idempotency_key = 7;
+}
+
+message CreateClientRequest {
+  string user_id = 1;
+  string display_name = 2;
+  string client_id = 3; // optional deterministic id for seeds
+}
+
+message GetClientRequest { string id = 1; }
+
+message GetClientByUserIdRequest { string user_id = 1; }
+
+message ListClientsRequest { sagamart.common.Page page = 1; }
+
+message ListClientsResponse {
+  repeated Client items = 1;
+  sagamart.common.PageMeta meta = 2;
+}
+
+message RecordTransactionRequest {
+  string client_id = 1;
+  TransactionType type = 2;
+  string reference_id = 3;
+  sagamart.common.Money amount = 4;
+  string idempotency_key = 5;
+}
+
+message ListTransactionsRequest {
+  string client_id = 1;
+  sagamart.common.Page page = 2;
+}
+
+message ListTransactionsResponse {
+  repeated ClientTransaction items = 1;
+  sagamart.common.PageMeta meta = 2;
+}
