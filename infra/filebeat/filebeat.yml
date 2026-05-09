@@ -1,0 +1,53 @@
+# SagaMart Filebeat — Docker container logs → Logstash (NO direct Elasticsearch).
+#
+# Critical:
+# - Drop Elastic Stack containers BEFORE shipping to Logstash to prevent recursive failure loops.
+# - add_docker_metadata needs access to docker.sock (already mounted in compose).
+
+filebeat.inputs:
+  - type: log
+    id: sagamart-docker-json
+    enabled: true
+    paths:
+      - /hostfs/var/lib/docker/containers/*/*-json.log
+    scan_frequency: 10s
+    close_inactive: 5m
+    harvester_limit: 256
+
+processors:
+  - add_docker_metadata:
+      host: "unix:///var/run/docker.sock"
+
+  - drop_event:
+      when.regexp:
+        docker.container.name: "(?i).*(logstash|filebeat|elasticsearch|kibana|curlimages|metricbeat).*"
+
+  # Docker stores stdout/stderr JSON inside the `log` field (stringified Nest/Pino JSON).
+  - decode_json_fields:
+      fields: ["log"]
+      target: ""
+      overwrite_keys: true
+      add_error_key: true
+      max_depth: 6
+
+  - drop_fields:
+      fields: ["ecs", "agent.ephemeral_id"]
+      ignore_missing: true
+
+output.logstash:
+  hosts: ["logstash:5044"]
+  compression_level: 3
+  bulk_max_size: 256
+  worker: 1
+
+# Keep Filebeat quiet — metrics spam becomes visible noise in docker compose logs.
+logging.level: warning
+logging.metrics.enabled: false
+logging.to_stderr: true
+
+setup.ilm.enabled: false
+setup.template.enabled: false
+
+queue.mem.events: 2048
+queue.mem.flush.min_events: 128
+queue.mem.flush.timeout: 5s

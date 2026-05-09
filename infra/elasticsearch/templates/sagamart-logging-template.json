@@ -1,0 +1,32 @@
+{
+  "index_patterns": ["sagamart-logs-*", "sagamart-errors-*"],
+  "priority": 500,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "timestamp": { "type": "date", "ignore_malformed": true },
+        "service": { "type": "keyword", "ignore_above": 256 },
+        "environment": { "type": "keyword", "ignore_above": 64 },
+        "level": { "type": "keyword", "ignore_above": 32 },
+        "message": { "type": "text" },
+        "event": { "type": "keyword", "ignore_above": 128 },
+        "correlationId": { "type": "keyword", "ignore_above": 128 },
+        "requestId": { "type": "keyword", "ignore_above": 128 },
+        "sagaId": { "type": "keyword", "ignore_above": 128 },
+        "grpcMethod": { "type": "keyword", "ignore_above": 256 },
+        "entityType": { "type": "keyword", "ignore_above": 128 },
+        "entityId": { "type": "keyword", "ignore_above": 128 },
+        "userId": { "type": "keyword", "ignore_above": 128 },
+        "rabbitRoutingKey": { "type": "keyword", "ignore_above": 256 },
+        "stack": { "type": "keyword", "ignore_above": 64 },
+        "metadata": { "type": "object", "dynamic": true }
+      }
+    }
+  }
+}

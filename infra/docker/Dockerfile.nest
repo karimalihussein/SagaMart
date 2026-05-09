@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+#
+# Multi-stage build for any SagaMart NestJS workspace package under apps/.
+# Build context MUST remain the repository root so npm workspaces (libs + apps) resolve.
+#
+# DESIGN:
+# - Copy only `libs/sagamart-observability` + one `apps/<service>` into /ws — not the full tree —
+#   to keep BuildKit layer sizes predictable on CI and laptops.
+# - Nested workspace installs (e.g. gateway + @nestjs/axios) are re-exported via `_nested_nm`
+#   because npm may hoist dependencies outside `/ws/node_modules`.
+#
+# ARGS:
+#   SERVICE_DIR   Path such as `apps/gateway` (must match docker-compose build.args).
+#   NPM_WORKSPACE npm package name e.g. `@sagamart/gateway` for `npm run build -w`.
+
+ARG SERVICE_DIR=apps/gateway
+ARG NPM_WORKSPACE=@sagamart/gateway
+
+FROM node:20-alpine AS build
+ARG SERVICE_DIR
+ARG NPM_WORKSPACE
+WORKDIR /ws
+COPY package.json package-lock.json ./
+COPY libs/sagamart-observability ./libs/sagamart-observability
+COPY ${SERVICE_DIR} ./${SERVICE_DIR}
+RUN npm ci
+RUN npm run build -w @sagamart/observability && npm run build -w ${NPM_WORKSPACE}
+RUN npm prune --omit=dev \
+ && mkdir -p /ws/_nested_nm \
+ && if [ -d "/ws/${SERVICE_DIR}/node_modules" ]; then cp -a "/ws/${SERVICE_DIR}/node_modules"/. /ws/_nested_nm/; fi \
+ && touch /ws/_nested_nm/.npm-keep
+
+FROM node:20-alpine
+ARG SERVICE_DIR
+ENV NODE_ENV=production \
+    SERVICE_DIR=${SERVICE_DIR}
+WORKDIR /ws
+
+# curl: Docker HEALTHCHECK probes hit the Nest HTTP sidecar (:grpcPort+1000) /health route.
+RUN apk add --no-cache curl
+
+COPY --from=build /ws/package.json /ws/package-lock.json ./
+
+COPY --from=build /ws/node_modules ./node_modules
+
+COPY --from=build /ws/libs/sagamart-observability/package.json ./libs/sagamart-observability/package.json
+COPY --from=build /ws/libs/sagamart-observability/dist ./libs/sagamart-observability/dist
+
+COPY --from=build /ws/${SERVICE_DIR}/package.json ./${SERVICE_DIR}/package.json
+COPY --from=build /ws/${SERVICE_DIR}/dist ./${SERVICE_DIR}/dist
+COPY --from=build /ws/${SERVICE_DIR}/proto ./${SERVICE_DIR}/proto
+
+COPY --from=build /ws/_nested_nm ./${SERVICE_DIR}/node_modules
+
+CMD ["sh", "-c", "exec node \"$SERVICE_DIR/dist/main.js\""]
