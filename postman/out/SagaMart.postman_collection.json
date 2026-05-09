@@ -1,0 +1,2722 @@
+{
+  "info": {
+    "name": "SagaMart • Enterprise Integration Lab",
+    "description": "**Full-stack distributed systems workshop collection** for the SagaMart NestJS / gRPC / RabbitMQ / Redis / Elasticsearch reference implementation.\n\n## Canonical execution order\n1. **Auth** — capture `jwtAdminToken` + `jwtToken`\n2. **Retailers → Locations → Categories/Tags** — catalogue slice\n3. **Offers → Offer Codes** — promotional aggregate with transactional outbox\n4. **Offer Redemption** — saga-style orchestration + Redis idempotency\n5. **Vouchers** — single-owner coupon aggregate\n6. **Clients / Transactions** — ledger verification\n7. **Search / Activity** — eventual read models\n8. **Health** — liveness surface\n\n## Architecture notes\n- REST only at **gateway** (`baseUrl`). Internal microservices speak **gRPC**; search/activity expose narrow HTTP read APIs.\n- **Categories** and **Tags** are not CRUD resources — they are **string chips** on retailers (`categoryIds`, `tagIds`).\n- **Business partners** are UUID facets (`businessPartnerId`) without partner gateway routes in this build.\n\n## References\n- [NestJS](https://docs.nestjs.com/)\n- [gRPC metadata](https://grpc.io/docs/guides/metadata/)\n- [Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html)\n- [Saga](https://microservices.io/patterns/data/saga.html)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "de601e44-337f-4374-853b-ec65d654565a"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.environment.get('correlationId')) {",
+          "  pm.environment.set(\"correlationId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register Admin (lab user)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect([200]).to.include(pm.response.code);",
+                  "try { pm.response.json(); } catch(e){};"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Creates perimeter identity. Re-run may return error (email taken) — acceptable for demos.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{adminEmailLab}}\",\"password\":\"{{adminPassLab}}\",\"role\":\"ADMIN\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Register Client (lab user)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.responseTime).to.be.below(20000);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{clientEmailLab}}\",\"password\":\"{{clientPassLab}}\",\"role\":\"CLIENT\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login Admin → persist jwtAdminToken",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);",
+                  "const j=pm.response.json();",
+                  "const t=j.access_token||j.accessToken;",
+                  "pm.expect(t).to.be.a(\"string\");",
+                  "pm.environment.set('jwtAdminToken', t);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{adminEmailLab}}\",\"password\":\"{{adminPassLab}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login Admin (seeded fallback)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if(pm.response.code===200){",
+                  " const j=pm.response.json();",
+                  " pm.environment.set('jwtAdminToken', j.access_token||j.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "If lab admin absent, hydrate admin bearer from deterministic seed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"admin@sagamart.test\",\"password\":\"admin123\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login Client (lab) → persist jwtToken",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);",
+                  "const j=pm.response.json();",
+                  "pm.environment.set('jwtToken', j.access_token||j.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{clientEmailLab}}\",\"password\":\"{{clientPassLab}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login Client (seeded Karim)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if(pm.response.code===200){",
+                  " const j=pm.response.json();",
+                  " pm.environment.set('jwtToken', j.access_token||j.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Aligns with bootstrapped `clientId` UUID in client-service.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"karim@test.com\",\"password\":\"123456\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retailers",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Create Retailer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);",
+                  "const j=pm.response.json();",
+                  "pm.environment.set('retailerId', j.id);",
+                  "pm.expect(pm.environment.get(\"retailerId\")).to.match(/^[0-9a-f-]{36}$/i);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers",
+            "description": "Gateway → `RetailerService` gRPC → optional `retailer.created` fan-out for integration smoke.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Labs Retailer\",\n  \"businessPartnerId\": \"{{partnerId}}\",\n  \"categoryIds\": [\n    \"{{categoryFastFood}}\"\n  ],\n  \"tagIds\": [\n    \"{{tagPopular}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List Retailers",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.expect(j.items).to.be.an(\"array\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers?page=0&size=50",
+            "description": ""
+          }
+        },
+        {
+          "name": "Get Retailer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "Patch Retailer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Postman Labs Retailer (renamed)\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retailer Locations",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Add Location — Cairo",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}/locations",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"city\":\"Cairo\",\"countryCode\":\"EG\",\"address\":\"Tahrir Lab Branch\",\"lat\":30.0444,\"lng\":31.2357}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Categories",
+      "description": "**No standalone category service** — chips are opaque strings on `Retailer.categoryIds` used for search hints + UX filters.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Attach category chips (Fast Food + Electronics)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"categoryIds\":[\"cat-fast-food\",\"cat-electronics\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tags",
+      "description": "Chip model mirrors categories via `Retailer.tagIds`.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Attach tag chips (popular + trending)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"tagIds\":[\"tag-popular\",\"tag-trending\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Offers",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Create Offer (+ searchHints)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.environment.set('offerId', j.id);",
+                  "pm.expect(pm.environment.get(\"offerId\")).to.match(/^[0-9a-f-]{36}$/i);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"retailerId\": \"{{retailerId}}\",\n  \"title\": \"Postman CQRS Burger\",\n  \"description\": \"Demonstrates deterministic command path + eventual search projection seeds\",\n  \"price\": {\n    \"amountMinor\": \"6000\",\n    \"currency\": \"SAR\"\n  },\n  \"discount\": {\n    \"amountMinor\": \"2500\",\n    \"currency\": \"SAR\"\n  },\n  \"totalCodes\": 8,\n  \"expiresAtUnix\": 4135689600,\n  \"searchHints\": {\n    \"retailerName\": \"PostmanLabs\",\n    \"categoryNames\": [\n      \"Fast Food\"\n    ],\n    \"tagNames\": [\n      \"popular\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List Offers",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers?page=0&size=20",
+            "description": ""
+          }
+        },
+        {
+          "name": "Get Offer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "Patch Offer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"title\":\"Postman CQRS Burger (v2)\",\"description\":\"OfferUpdated → outbox → Rabbit\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Offer Codes",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Upload bulk codes",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}/codes",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"codes\":[\"PM-BULK-A\",\"PM-BULK-B\"]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List codes + statuses",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.expect(j.codes).to.be.an(\"array\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}/codes",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Offer Redemption",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "description": "CLIENT bearer only. Implements **Reserve → Client ledger → Finalize** with Redis idempotent guard.",
+      "item": [
+        {
+          "name": "FULL — Redeem offer (happy)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.environment.set('idempotencyKey', pm.variables.replaceIn('idem-{{$guid}}'));"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j = pm.response.json();",
+                  "pm.test('envelope keys', () => pm.expect(j).to.include.keys('success','status'));",
+                  "if(j.success){ pm.environment.set('lastRedeemTxn', j.transactionId); pm.environment.set('lastRedeemCode', j.code); }",
+                  "pm.environment.set('lastCorrelationId', pm.environment.get('correlationId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}/redeem",
+            "description": ""
+          }
+        },
+        {
+          "name": "FULL — Replay same Idempotency-Key (duplicate guard)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j = pm.response.json();",
+                  "const prev = pm.environment.get(\"lastRedeemTxn\");",
+                  "if (prev && j.success) pm.expect(j.transactionId).to.eql(prev);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}/redeem",
+            "description": ""
+          }
+        },
+        {
+          "name": "Verify client transactions (ledger ripple)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}/transactions?page=0&size=50",
+            "description": "Cross-folder validation — uses **admin** token to read ledger."
+          }
+        },
+        {
+          "name": "Failure — Offer expired (seeded id)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "pm.expect(pm.response.json().success).to.eql(false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "exp-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{seedOfferExpired}}/redeem",
+            "description": ""
+          }
+        },
+        {
+          "name": "Failure — No Idempotency-Key header",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(400);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{seedOfferBurger}}/redeem",
+            "description": ""
+          }
+        },
+        {
+          "name": "Failure — Invalid JWT bearer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(401);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer completely.invalid.jwt",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "bad-auth-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{seedOfferBurger}}/redeem",
+            "description": ""
+          }
+        },
+        {
+          "name": "EDGE — Exhaust seeded single-code Starbucks offer",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "pm.response.json();"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "sb1-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{seedOfferSingleCode}}/redeem",
+            "description": "First attempt should succeed if code still AVAILABLE after prior runs."
+          }
+        },
+        {
+          "name": "EDGE — Starbucks second redeem (expect failure — no codes)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.expect(j.success).to.eql(false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "sb2-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{seedOfferSingleCode}}/redeem",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Vouchers",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Issue deterministic voucher (+ explicit code)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "if(!pm.environment.get('voucherId')||pm.environment.get('voucherId').length<8){",
+                  "  pm.environment.set('voucherId', pm.variables.replaceIn('{{$guid}}'));",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.environment.set('voucherId', j.id||j.payload?.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/vouchers",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"retailer_id\":\"{{retailerId}}\",\"client_id\":\"{{clientId}}\",\"value\":{\"amount_minor\":\"1500\",\"currency\":\"SAR\"},\"expires_at_unix\":4135689600,\"voucher_id\":\"{{voucherId}}\",\"code\":\"{{voucherCodeIssued}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List vouchers (admin filter)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/vouchers?page=0&size=50&clientId={{clientId}}",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Voucher Codes",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "description": "Codes originate from issuance — inspect via client-scoped voucher list.",
+      "item": [
+        {
+          "name": "CLIENT list vouchers (shows codes)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "pm.expect(j.items).to.be.an(\"array\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/vouchers?page=0&size=20",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Voucher Redemption",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Redeem voucher by code (+ idempotent header)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j=pm.response.json();",
+                  "// success boolean naming from grpc camelCase/snake coexistence\n",
+                  "pm.expect(j.success!==undefined||j.failure_reason!==undefined).to.be.true;"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "vouch-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/vouchers/{{voucherId}}/redeem",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"code\":\"{{voucherCodeIssued}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Failure — invalid voucher code",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const j = pm.response.json();",
+                  "pm.expect(j.success === false);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "vf-{{$guid}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/vouchers/{{voucherId}}/redeem",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"code\":\"NO-SUCH-CODE-{{$guid}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clients",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "List clients — capture client UUIDs",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "const rows = pm.response.json().items || [];",
+                  "const karim = rows.find(x=> (x.display_name||x.displayName)==='Karim');",
+                  "if(karim) pm.environment.set('clientId', karim.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients?page=0&size=100",
+            "description": ""
+          }
+        },
+        {
+          "name": "Get client",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Client Transactions",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Ledger history for client UUID",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/clients/{{clientId}}/transactions?page=0&size=50",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Business Partners",
+      "description": "Partners are **UUID facets** (`businessPartnerId`) passed when creating retailers. No dedicated REST controller exists in this educational build.",
+      "item": [
+        {
+          "name": "Reference — partner seed UUIDs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('doc', () => true);",
+                  "// Amazon a8901ad1… · noon 56b0f5… (see slugId partner:* seeds)"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/health",
+            "description": "Static reference — reuse `partnerId` environment variable aligned with deterministic seeds."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "auth": {
+        "type": "noauth"
+      },
+      "item": [
+        {
+          "name": "Gateway search proxy — full text q + category facet",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);",
+                  "pm.expect(pm.response.json()).to.be.an(\"array\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search?q=burger&category=Fast%20Food&page=0&size=10",
+            "description": ""
+          }
+        },
+        {
+          "name": "Autocomplete",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.response.to.have.status(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/search/autocomplete?q=bur",
+            "description": ""
+          }
+        },
+        {
+          "name": "INTERNAL — projector direct offers index",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect([200]).to.include(pm.response.code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{searchBaseUrl}}/search/offers?q=burger",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Activity Logs",
+      "auth": {
+        "type": "noauth"
+      },
+      "item": [
+        {
+          "name": "Correlation slice — last redeem trace",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{activityBaseUrl}}/activity?correlationId={{lastCorrelationId}}",
+            "description": "Requires `lastCorrelationId` populated by happy-path redeem test."
+          }
+        },
+        {
+          "name": "Via gateway `/activities`",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/activities",
+            "description": ""
+          }
+        },
+        {
+          "name": "Direct projector — correlation filter",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{activityBaseUrl}}/activity?correlationId={{correlationId}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "Subject partition — offer bounded context",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{activityBaseUrl}}/activity?subjectType=offer&subjectId={{offerId}}",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Health Checks",
+      "auth": {
+        "type": "noauth"
+      },
+      "item": [
+        {
+          "name": "Gateway health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.json().status).to.eql('ok');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/health",
+            "description": ""
+          }
+        },
+        {
+          "name": "Search service health",
+          "event": [],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{searchBaseUrl}}/health",
+            "description": ""
+          }
+        },
+        {
+          "name": "Activity service health",
+          "event": [],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{activityBaseUrl}}/health",
+            "description": ""
+          }
+        },
+        {
+          "name": "Elasticsearch cluster health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ES responds\", () => pm.expect(pm.response.code).to.eql(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{elasticUrl}}/_cluster/health",
+            "description": ""
+          }
+        },
+        {
+          "name": "RabbitMQ management overview",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "{{rabbitUser}}",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{rabbitPass}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{rabbitMgmtUrl}}/api/overview",
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "Internal Testing",
+      "description": "Failure injection + cleanup operations that mutate catalog state.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{jwtAdminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "Archive offer (optional cleanup)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/offers/{{offerId}}",
+            "description": "Soft archive via domain event — run last to avoid breaking redemption replicas mid-suite.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"postman_lab_teardown\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete retailer (optional destructive)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cid = pm.variables.replaceIn(\"{{$guid}}\");",
+                  "pm.environment.set('correlationId', cid);",
+                  "pm.request.headers.upsert({ key: 'x-correlation-id', value: cid });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.expect(pm.response.code).to.eql(200);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{jwtAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "x-correlation-id",
+                "value": "{{correlationId}}",
+                "type": "text",
+                "description": "Cross-service trace id (HTTP → gRPC metadata → Rabbit outbox headers)."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/retailers/{{retailerId}}",
+            "description": "**Destructive** — removes retailer aggregate from in-memory catalog (dev profile)."
+          }
+        }
+      ]
+    }
+  ]
+}
