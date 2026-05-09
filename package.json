@@ -1,0 +1,30 @@
+{
+  "name": "sagamart",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SagaMart — monorepo (apps + libs + infra) demo: NestJS microservices, gRPC, RabbitMQ, Postgres, Redis, Elasticsearch. Educational / showcase-ready.",
+  "scripts": {
+    "up":   "docker compose up --build",
+    "down": "docker compose down -v",
+    "logs": "docker compose logs -f",
+    "test:e2e": "node integration-tests/redeem-flow.cjs",
+    "postman:generate": "node postman/build-postman.mjs",
+    "seed": "tsx infra/scripts/seeds/seed-cli.ts",
+    "seed:reset": "tsx infra/scripts/seeds/seed-cli.ts --reset"
+  },
+  "dependencies": {
+    "@elastic/elasticsearch": "^8.13.1",
+    "amqplib": "^0.10.3",
+    "ioredis": "^5.3.2",
+    "pg": "^8.11.3",
+    "uuid": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/node": "^20.10.0",
+    "@types/pg": "^8.10.9",
+    "tsx": "^4.19.2",
+    "typescript": "^5.3.3"
+  },
+  "workspaces": ["libs/sagamart-observability", "apps/*"]
+}
