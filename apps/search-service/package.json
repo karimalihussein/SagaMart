@@ -1,0 +1,26 @@
+{
+  "name": "@sagamart/search-service",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@elastic/elasticsearch": "^8.13.0",
+    "@nestjs/common": "^10.3.0",
+    "@nestjs/core": "^10.3.0",
+    "@nestjs/platform-express": "^10.3.0",
+    "amqplib": "^0.10.3",
+    "reflect-metadata": "^0.2.1",
+    "rxjs": "^7.8.1",
+    "nestjs-pino": "^4.1.0",
+    "pino": "^9.6.0",
+    "@sagamart/observability": "file:../../libs/sagamart-observability"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3"
+  }
+}
