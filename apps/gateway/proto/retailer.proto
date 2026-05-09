@@ -1,0 +1,67 @@
+syntax = "proto3";
+package sagamart.retailer;
+
+import "common.proto";
+
+service RetailerService {
+  rpc CreateRetailer  (CreateRetailerRequest)  returns (Retailer);
+  rpc UpdateRetailer  (UpdateRetailerRequest)  returns (Retailer);
+  rpc DeleteRetailer  (DeleteRetailerRequest)  returns (sagamart.common.Empty);
+  rpc GetRetailer     (GetRetailerRequest)     returns (Retailer);
+  rpc ListRetailers   (ListRetailersRequest)   returns (ListRetailersResponse);
+  rpc AddLocation     (AddLocationRequest)     returns (RetailerLocation);
+}
+
+message Retailer {
+  string id = 1;
+  string name = 2;
+  string business_partner_id = 3;
+  repeated string category_ids = 4;
+  repeated string tag_ids = 5;
+  repeated RetailerLocation locations = 6;
+}
+
+message RetailerLocation {
+  string id = 1;
+  string retailer_id = 2;
+  string address = 3;
+  string city = 4;
+  string country_code = 5;
+  double lat = 6;
+  double lng = 7;
+}
+
+message CreateRetailerRequest {
+  string name = 1;
+  string business_partner_id = 2;
+  repeated string category_ids = 3;
+  repeated string tag_ids = 4;
+  string retailer_id = 5; // optional seed id
+}
+
+message UpdateRetailerRequest {
+  string id = 1;
+  string name = 2;
+  repeated string category_ids = 3;
+  repeated string tag_ids = 4;
+}
+
+message DeleteRetailerRequest { string id = 1; }
+
+message GetRetailerRequest { string id = 1; }
+
+message ListRetailersRequest { sagamart.common.Page page = 1; }
+
+message ListRetailersResponse {
+  repeated Retailer items = 1;
+  sagamart.common.PageMeta meta = 2;
+}
+
+message AddLocationRequest {
+  string retailer_id = 1;
+  string address = 2;
+  string city = 3;
+  string country_code = 4;
+  double lat = 5;
+  double lng = 6;
+}

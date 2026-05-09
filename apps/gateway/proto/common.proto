@@ -1,0 +1,26 @@
+syntax = "proto3";
+package sagamart.common;
+
+// ----------------------------------------------------------------------------
+// Cross-service primitives. Importing this from every other proto means
+// monetary values, IDs, and pagination stay consistent across the system.
+// Never inline these — that is how contracts drift.
+// ----------------------------------------------------------------------------
+
+message Money {
+  int64 amount_minor = 1;       // store in minor units (cents) — never floats
+  string currency = 2;          // ISO-4217, e.g. "USD"
+}
+
+message Page {
+  int32 page = 1;
+  int32 size = 2;
+}
+
+message PageMeta {
+  int32 page = 1;
+  int32 size = 2;
+  int64 total = 3;
+}
+
+message Empty {}
